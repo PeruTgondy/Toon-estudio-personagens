@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Estúdio de Personagens</title>
+<style>
+:root{--bg:#e9edfb;--card:#fff;--ink:#101730;--ac:#8c9eff;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#101730;--card:#1b2445;--ink:#eef1ff;color-scheme:dark}}
+body{margin:0;padding:10px;background:var(--bg);color:var(--ink);font:15px system-ui,sans-serif;max-width:560px;margin:auto}
+h1{font-size:20px;margin:4px 0}
+canvas{width:100%;max-height:58vh;object-fit:contain;background:#cfe6ff;border:3px solid var(--ink);border-radius:18px}
+button,select,input,textarea{font:inherit;color:var(--ink);background:var(--card);border:2px solid var(--ink);border-radius:10px;padding:8px}
+button.on{background:var(--ac);color:#101730}
+.row{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+textarea,input[type=text]{width:100%;box-sizing:border-box}
+input[type=range]{width:100%;padding:0;border:0}
+details{background:var(--card);border-radius:12px;padding:10px;margin:8px 0}
+summary{font-weight:700}
+label{display:block;margin-top:6px}
+</style></head><body>
+<h1>Estúdio de Personagens</h1>
+<div class="row"><select id="lista"></select><button id="novo">Novo</button><button id="dup">Duplicar</button><button id="del">Apagar</button></div>
+<canvas id="cv" width="600" height="800"></canvas>
+<div class="row" id="vistas"></div><div class="row" id="acoes"></div><div class="row" id="emos"></div>
+<details open><summary>Peças e camadas</summary>
+ <div class="row"><select id="peca"></select><button id="add">+ Peça</button><button id="rem">Tirar</button><button id="tras">Para trás</button><button id="frente">Para frente</button></div>
+ <div id="ed"></div>
+ <div class="row"><button id="gerar">Gerar lado e costas pela frente</button></div>
+</details>
+<details><summary>Ficha</summary><div id="ficha"></div></details>
+<details><summary>Salvar, exportar e IA</summary>
+ <div class="row"><button id="md">Copiar .MD</button><button id="bkp">Baixar backup</button><button id="estilo">Copiar prompt do estilo</button></div>
+ <label>Importar backup <input type="file" id="arq" accept=".json"></label>
+ <label>Colar personagem ou backup (JSON)<textarea id="txt" rows="5"></textarea></label>
+ <div class="row"><button id="imp">Importar o texto</button></div>
+</details>
+<p id="msg"></p>
+<script>
+const $=i=>document.getElementById(i), KEY='estudio_personagens';
+const GRUPOS=['cabeca','tronco','braco','mao','perna','pe','cabelo','olho','boca','acessorio','poder'];
+const FORMAS=['elipse','caixa','triangulo','estrela','chama','arco'];
+const EMO={neutro:{olho:1,boca:1,y:0,giro:0},feliz:{olho:.35,boca:1.8,y:-12,giro:0},bravo:{olho:.6,boca:.5,y:10,giro:0},triste:{olho:.8,boca:.4,y:18,giro:8},chocado:{olho:1.6,boca:3,y:-22,giro:0}};
+
+function peca(nome,grupo,forma,x,y,w,h,cor,esp){
+ const v={x,y,w,h,r:0,on:true};
+ return {nome,grupo,forma,cor,esp:!!esp,f:{...v},l:{...v},c:{...v}};
+}
+function modelo(){
+ const p={id:'p'+Date.now(),nome:'Meu personagem',desc:'',personalidade:'',poderes:'',reacoes:'',extras:'',emocoes:JSON.parse(JSON.stringify(EMO)),pecas:[
+  peca('perna','perna','caixa',40,170,26,110,'#101730',1),
+  peca('pé','pe','elipse',52,235,70,36,'#ffffff',1),
+  peca('tronco','tronco','caixa',0,80,120,130,'#8c9eff'),
+  peca('braço','braco','caixa',78,85,26,110,'#101730',1),
+  peca('mão','mao','elipse',84,150,46,46,'#ffffff',1),
+  peca('cabeça','cabeca','elipse',0,-75,200,185,'#ffffff'),
+  peca('cabelo','cabelo','triangulo',0,-175,130,80,'#ff476f'),
+  peca('olho','olho','elipse',38,-80,24,40,'#101730',1),
+  peca('boca','boca','elipse',0,-30,36,12,'#261425'),
+  peca('fogo','poder','chama',-140,-160,80,120,'#38f54b')]};
+ gerar(p); return p;
+}
+function gerar(p){
+ p.pecas.forEach(q=>{
+  const f=q.f, rosto=q.grupo=='olho'||q.grupo=='boca';
+  q.l={...f,x:q.grupo=='olho'?48:q.grupo=='boca'?58:Math.round(f.x*.25),w:Math.round(f.w*(rosto?.7:.85))};
+  q.c={...f,x:-f.x,on:f.on&&!rosto};
+ });
+ // nas costas o cabelo passa para a frente da cabeça
+}
+
+// ---- DESENHO (também vai para o .MD) ----
+function forma(g,tipo,w,h,cor,t){
+ const a=w/2,b=h/2; g.beginPath();
+ if(tipo=='elipse')g.ellipse(0,0,a,b,0,0,7);
+ else if(tipo=='caixa'){const r=Math.min(a,b)*.6;g.moveTo(-a+r,-b);g.arcTo(a,-b,a,b,r);g.arcTo(a,b,-a,b,r);g.arcTo(-a,b,-a,-b,r);g.arcTo(-a,-b,a,-b,r);g.closePath()}
+ else if(tipo=='triangulo'){g.moveTo(0,-b);g.lineTo(a,b);g.lineTo(-a,b);g.closePath()}
+ else if(tipo=='estrela'){for(let i=0;i<10;i++){const k=i%2?.45:1,n=i*Math.PI/5-Math.PI/2;g.lineTo(Math.cos(n)*a*k,Math.sin(n)*b*k)}g.closePath()}
+ else if(tipo=='chama'){const s=Math.sin(t*9)*a*.35;g.moveTo(0,b);g.bezierCurveTo(-a*1.3,b*.6,-a,-b*.2,s,-b);g.bezierCurveTo(a*.4,-b*.3,a*1.4,b*.4,0,b)}
+ else{g.moveTo(-a,0);g.quadraticCurveTo(0,h,a,0);g.lineWidth=9;g.strokeStyle=cor;g.stroke();return}
+ g.fillStyle=cor;g.fill();g.lineWidth=8;g.lineJoin='round';g.strokeStyle='#101730';g.stroke();
+}
+function desenhar(g,p,vista,emo,acao,poder,t){
+ const e=(p.emocoes||{})[emo]||{olho:1,boca:1,y:0,giro:0};
+ const k=vista=='e'?'l':vista, lado=k=='l';
+ g.save();g.translate(300,400);if(vista=='e')g.scale(-1,1);
+ let lista=p.pecas.filter(q=>q[k].on&&(q.grupo!='poder'||poder));
+ if(k=='c')lista=[...lista].sort((a,b)=>(a.grupo=='cabelo')-(b.grupo=='cabelo'));
+ for(const q of lista){
+  const v=q[k];
+  for(const s of q.esp?[-1,1]:[v.x<0?-1:1]){
+   let x=v.x,y=v.y,w=v.w,h=v.h,r=v.r;
+   if(q.esp&&s<0){ if(lado)x-=16; else{x=-x;r=-r} }
+   const passo=acao=='andar'?Math.sin(t*8)*s:0;
+   if(q.grupo=='pe'){y-=Math.max(0,passo)*26;if(lado)x+=passo*40}
+   if(q.grupo=='mao'){if(lado)x-=passo*40;else y+=passo*14}
+   if(q.grupo=='perna'&&lado){r-=passo*20;x+=passo*20}
+   if(q.grupo=='braco'&&lado){r+=passo*25;x-=passo*20}
+   if(['cabeca','cabelo','olho','boca','acessorio'].includes(q.grupo)){
+    const n=e.giro*Math.PI/180, ry=y+75;
+    [x,y]=[x*Math.cos(n)-ry*Math.sin(n), x*Math.sin(n)+ry*Math.cos(n)-75+e.y]; r+=e.giro;
+   }
+   if(q.grupo=='olho')h*=t%3.5>3.38?.15:e.olho;
+   if(q.grupo=='boca'){h*=e.boca;if(acao=='falar')h*=1+Math.abs(Math.sin(t*12))*2}
+   y+=Math.sin(t*3)*(q.grupo=='pe'?0:3);
+   g.save();g.translate(x,y);g.rotate(r*Math.PI/180);forma(g,q.forma,w,h,q.cor,t);g.restore();
+  }
+ }
+ g.restore();
+}
+
+// ---- DADOS (a chave nunca muda; campos novos são completados) ----
+let db={versao:1,lista:[]}, podeSalvar=true;
+try{const s=localStorage.getItem(KEY);if(s)db=JSON.parse(s)}catch(e){podeSalvar=false}
+const completar=p=>({...modelo(),pecas:[],...p});
+db.lista=db.lista.map(completar); if(!db.lista.length)db.lista=[modelo()];
+let atual=0,sel=0,vista='f',emo='neutro',acao='parado',poder=false;
+const P=()=>db.lista[atual], K=()=>vista=='e'?'l':vista;
+function aviso(m){$('msg').textContent=m}
+function salvar(){if(!podeSalvar)return aviso('Aqui não dá para salvar. Hospede o site e faça backup.');try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){aviso('Não salvou: faça um backup.')}}
+
+function botoes(id,itens,ativo,ao){
+ $(id).innerHTML='';itens.forEach(([v,n])=>{const b=document.createElement('button');b.textContent=n;if(ativo(v))b.className='on';b.onclick=()=>{ao(v);tela()};$(id).append(b)});
+}
+function campo(pai,rot,el,val,ao){
+ const l=document.createElement('label');l.textContent=rot;el.value=val;el.oninput=()=>{ao(el.value);salvar()};l.append(el);$(pai).append(l);return el;
+}
+const novoEl=(tag,type)=>{const e=document.createElement(tag);if(type)e.type=type;return e};
+const escolha=ops=>{const s=novoEl('select');ops.forEach(o=>s.add(new Option(o,o)));return s};
+function tela(){
+ const p=P();sel=Math.min(sel,p.pecas.length-1);
+ $('lista').innerHTML='';db.lista.forEach((c,i)=>$('lista').add(new Option(c.nome,i)));$('lista').value=atual;
+ botoes('vistas',[['f','Frente'],['l','Lado →'],['e','← Lado'],['c','Costas']],v=>v==vista,v=>vista=v);
+ botoes('acoes',[['parado','Parado'],['andar','Andar'],['falar','Falar'],['poder','Poder']],v=>v=='poder'?poder:v==acao,v=>v=='poder'?poder=!poder:acao=v);
+ botoes('emos',Object.keys(p.emocoes).map(n=>[n,n]),v=>v==emo,v=>emo=v);
+ $('peca').innerHTML='';p.pecas.forEach((q,i)=>$('peca').add(new Option(q.nome+' ('+q.grupo+')',i)));$('peca').value=sel;
+ $('ed').innerHTML='';const q=p.pecas[sel];
+ if(q){
+  const v=q[K()];
+  campo('ed','Nome',novoEl('input','text'),q.nome,x=>q.nome=x);
+  campo('ed','Grupo (define a animação)',escolha(GRUPOS),q.grupo,x=>q.grupo=x);
+  campo('ed','Forma',escolha(FORMAS),q.forma,x=>q.forma=x);
+  campo('ed','Cor',novoEl('input','color'),q.cor,x=>q.cor=x);
+  [['x','Posição horizontal',-280,280],['y','Posição vertical',-360,360],['w','Largura',4,400],['h','Altura',4,400],['r','Rotação',-180,180]].forEach(([c,n,a,b])=>{
+   const i=novoEl('input','range');i.min=a;i.max=b;campo('ed',n,i,v[c],x=>v[c]=+x)});
+  campo('ed','Visível nesta vista',escolha(['sim','não']),v.on?'sim':'não',x=>v.on=x=='sim');
+  campo('ed','Espelhar (não = só de um lado)',escolha(['sim','não']),q.esp?'sim':'não',x=>q.esp=x=='sim');
+ }
+ $('ficha').innerHTML='';
+ [['nome','Nome'],['desc','Descrição'],['personalidade','Personalidade'],['poderes','Habilidades e poderes'],['reacoes','Reações'],['extras','Extras e transformações']].forEach(([c,n])=>campo('ficha',n,novoEl('textarea'),p[c],x=>p[c]=x));
+ const t=campo('ficha','Emoções (JSON)',novoEl('textarea'),JSON.stringify(p.emocoes),()=>{});t.rows=8;
+ t.onchange=()=>{try{p.emocoes=JSON.parse(t.value);salvar();tela()}catch(e){aviso('JSON das emoções com erro.')}};
+}
+function mudou(){salvar();tela()}
+$('lista').onchange=e=>{atual=+e.target.value;sel=0;tela()};
+$('peca').onchange=e=>{sel=+e.target.value;tela()};
+$('novo').onclick=()=>{db.lista.push(modelo());atual=db.lista.length-1;mudou()};
+$('dup').onclick=()=>{db.lista.push({...JSON.parse(JSON.stringify(P())),id:'p'+Date.now(),nome:P().nome+' (cópia)'});atual=db.lista.length-1;mudou()};
+function duploToque(id,fn){let ate=0;$(id).onclick=()=>{if(Date.now()<ate){ate=0;fn()}else{ate=Date.now()+3000;aviso('Toque de novo para confirmar.')}}}
+duploToque('del',()=>{db.lista.splice(atual,1);if(!db.lista.length)db.lista=[modelo()];atual=0;mudou()});
+duploToque('gerar',()=>{gerar(P());mudou();aviso('Rascunho do lado e das costas criado.')});
+$('add').onclick=()=>{P().pecas.push(peca('nova peça','acessorio','estrela',0,0,60,60,'#ffd60a'));sel=P().pecas.length-1;mudou()};
+duploToque('rem',()=>{P().pecas.splice(sel,1);mudou()});
+function mover(d){const a=P().pecas,j=sel+d;if(j<0||j>=a.length)return;[a[sel],a[j]]=[a[j],a[sel]];sel=j;mudou()}
+$('tras').onclick=()=>mover(-1);$('frente').onclick=()=>mover(1);
+function copiar(s){const falha=()=>{$('txt').value=s;aviso('Copie o texto da caixa de importação.')};navigator.clipboard?navigator.clipboard.writeText(s).then(()=>aviso('Copiado.'),falha):falha()}
+const F='```';
+$('md').onclick=()=>{const p=P();copiar(`# ${p.nome}
+
+## REGRAS
+- Identidade fixa: use o código abaixo, nunca redesenhe o personagem.
+- Contorno #101730, cores chapadas, sem voz.
+
+## FICHA
+Descrição: ${p.desc}
+Personalidade: ${p.personalidade}
+Poderes: ${p.poderes}
+Reações: ${p.reacoes}
+Extras: ${p.extras}
+
+## CÓDIGO (canvas 600x800; vista: f, l, e, c)
+${F}js
+${forma}
+${desenhar}
+const PERSONAGEM=${JSON.stringify(p)};
+// desenhar(ctx,PERSONAGEM,'f','neutro','parado',false,tempo)
+${F}
+`)};
+$('estilo').onclick=()=>copiar(`Crie um personagem no meu traço: 2D cartoon chibi, contorno grosso #101730, cores chapadas, branco #ffffff, sombra #d5dbe8, cabeça grande, formas simples. Personagem: [ESCREVA AQUI].
+Responda SÓ com um JSON válido neste formato (grupos: ${GRUPOS}; formas: ${FORMAS}; f=frente, l=lado, c=costas; centro em 0,0; y negativo é para cima; área de -280 a 280 por -360 a 360; a ordem das peças é a das camadas):
+${JSON.stringify({nome:'',desc:'',pecas:[peca('cabeça','cabeca','elipse',0,-75,200,185,'#ffffff')]})}`);
+$('bkp').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(db)],{type:'application/json'}));a.download='backup-personagens.json';a.click()};
+function importar(s){
+ try{
+  const d=JSON.parse(s.replace(/```(json)?/g,''));
+  const novos=d.lista||[d];
+  if(!novos.every(n=>Array.isArray(n.pecas)&&n.pecas.every(q=>q.f&&q.l&&q.c)))throw 0;
+  novos.forEach((n,i)=>db.lista.push({...completar(n),id:'p'+Date.now()+i}));
+  atual=db.lista.length-1;mudou();aviso('Importado.');
+ }catch(e){aviso('Não consegui ler esse JSON.')}
+}
+$('imp').onclick=()=>importar($('txt').value);
+$('arq').onchange=e=>{const f=e.target.files[0];if(f)f.text().then(importar)};
+tela();
+const g=$('cv').getContext('2d');
+(function loop(ms){
+ try{g.clearRect(0,0,600,800);g.fillStyle='#9bd38a';g.fillRect(0,655,600,145);desenhar(g,P(),vista,emo,acao,poder,(ms||0)/1000)}
+ finally{requestAnimationFrame(loop)}
+})();
+</script></body></html>
